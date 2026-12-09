@@ -6,7 +6,8 @@ import VendorInput from "./VendorInput";
 import { formatCurrency } from "../lib/constants";
 import { getSetting, setSetting } from "../lib/settings";
 import { FREQUENCIES, nextOccurrence, monthlyEquivalent } from "../lib/recurring";
-import { localDateString } from "../lib/money";
+import { localDateString, summarizeSplits } from "../lib/money";
+import { likelyDuplicates, looksLikeJunkName } from "../lib/people";
 
 const prettyDate = (d) => {
   if (!d) return "—";
@@ -86,6 +87,110 @@ function VendorsSection({ vendorIndex, categories, writeEnabled }) {
         </button>
       )}
       {list.length === 0 && <p className="settings-help">No vendors match.</p>}
+    </div>
+  );
+}
+
+// ── People: merge duplicates, tidy suggestions ─────────────────
+function PeopleSection({ splits = [], writeEnabled, onMergePeople }) {
+  const [busy, setBusy] = useState(null);
+  const known = getSetting("known_people");
+
+  const people = useMemo(() => {
+    const map = {};
+    for (const sp of splits) {
+      if (!sp.person) continue;
+      (map[sp.person] ||= []).push(sp);
+    }
+    return Object.entries(map)
+      .map(([name, list]) => ({ name, count: list.length, balance: summarizeSplits(list).balance }))
+      .sort((a, b) => b.count - a.count);
+  }, [splits]);
+
+  const counts = Object.fromEntries(people.map((p) => [p.name, p.count]));
+  const duplicates = likelyDuplicates(counts);
+  // Names only in the suggestions list (typos, amounts typed by mistake…)
+  const unused = known.filter((n) => !counts[n]);
+
+  const merge = async (from, to) => {
+    if (!from || !to || from === to) return;
+    const n = counts[from] || 0;
+    if (!confirm(`Move ${n} split${n === 1 ? "" : "s"} from "${from}" to "${to}"? "${from}" will be gone after this.`)) return;
+    setBusy(from);
+    try {
+      await onMergePeople(from, to);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const forget = (name) => setSetting("known_people", known.filter((n) => n !== name));
+
+  return (
+    <div>
+      {duplicates.length > 0 && writeEnabled && (
+        <div className="people-dupes">
+          <span className="modal-label">Look like the same person</span>
+          {duplicates.map(({ keep, merge: other }) => (
+            <div key={keep + other} className="people-dupe">
+              <span className="settings-row-sub" style={{ marginTop: 0 }}>
+                <strong>{other}</strong> ({counts[other]}) and <strong>{keep}</strong> ({counts[keep]})
+              </span>
+              <div className="split-actions">
+                <button className="btn-primary" disabled={!!busy} onClick={() => merge(other, keep)}>Keep {keep}</button>
+                <button className="btn-ghost" disabled={!!busy} onClick={() => merge(keep, other)}>Keep {other}</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <p className="settings-help">Merging moves every split, payment and suggestion to the name you keep.</p>
+      <ul className="settings-list">
+        {people.map((p) => (
+          <li key={p.name} className="settings-row">
+            <div className="settings-row-main">
+              <span className="settings-row-title">{p.name}</span>
+              <span className="settings-row-sub">
+                {p.count} split{p.count === 1 ? "" : "s"}
+                {p.balance > 0 ? ` · owes ${formatCurrency(p.balance)}` : p.balance < 0 ? ` · overpaid ${formatCurrency(-p.balance)}` : " · settled"}
+              </span>
+            </div>
+            {writeEnabled && people.length > 1 && (
+              <div className="settings-row-side">
+                <select
+                  className="filter-select"
+                  value=""
+                  disabled={busy === p.name}
+                  onChange={(e) => merge(p.name, e.target.value)}
+                  aria-label={`Merge ${p.name} into another person`}
+                >
+                  <option value="">{busy === p.name ? "Merging…" : "Merge into…"}</option>
+                  {people.filter((o) => o.name !== p.name).map((o) => <option key={o.name} value={o.name}>{o.name}</option>)}
+                </select>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      {unused.length > 0 && (
+        <>
+          <span className="modal-label" style={{ marginTop: 14 }}>Only in name suggestions</span>
+          <p className="settings-help">These come up when you type a name to split with, but have no splits.</p>
+          <ul className="settings-list">
+            {unused.map((n) => (
+              <li key={n} className="settings-row">
+                <div className="settings-row-main">
+                  <span className="settings-row-title">{n}</span>
+                  {looksLikeJunkName(n) && <span className="settings-row-sub">Looks like an amount, not a name</span>}
+                </div>
+                <button className="btn-ghost mobile-tap-target" onClick={() => forget(n)}>Remove</button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 }
@@ -290,7 +395,7 @@ function RecurringSection({ categories, vendorIndex, writeEnabled, save, onExpen
   );
 }
 
-export default function SettingsModal({ initialSection = "vendors", vendorIndex, categories, writeEnabled, save, onExpensesChanged, onClose }) {
+export default function SettingsModal({ initialSection = "vendors", vendorIndex, categories, writeEnabled, save, splits, onMergePeople, onExpensesChanged, onClose }) {
   const [section, setSection] = useState(initialSection);
   const closeRef = useRef(null);
 
@@ -309,7 +414,7 @@ export default function SettingsModal({ initialSection = "vendors", vendorIndex,
           <button ref={closeRef} onClick={onClose} className="modal-close" aria-label="Close">×</button>
         </div>
         <div className="settings-tabs" role="tablist">
-          {[["vendors", "Vendors"], ["recurring", "Recurring"]].map(([k, label]) => (
+          {[["vendors", "Vendors"], ["people", "People"], ["recurring", "Recurring"]].map(([k, label]) => (
             <button key={k} role="tab" aria-selected={section === k} className={`settings-tab${section === k ? " active" : ""}`} onClick={() => setSection(k)}>
               {label}
             </button>
@@ -318,6 +423,8 @@ export default function SettingsModal({ initialSection = "vendors", vendorIndex,
         <div className="modal-body">
           {section === "vendors" ? (
             <VendorsSection vendorIndex={vendorIndex} categories={categories} writeEnabled={writeEnabled} />
+          ) : section === "people" ? (
+            <PeopleSection splits={splits} writeEnabled={writeEnabled} onMergePeople={onMergePeople} />
           ) : (
             <RecurringSection categories={categories} vendorIndex={vendorIndex} writeEnabled={writeEnabled} save={save} onExpensesChanged={onExpensesChanged} />
           )}

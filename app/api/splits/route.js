@@ -11,6 +11,7 @@ function toSheetFields(fields) {
   const sheetFields = {};
   if (fields.repaid !== undefined) sheetFields.Repaid = fields.repaid;
   if (fields.status !== undefined) sheetFields.Status = fields.status;
+  if (fields.person !== undefined && String(fields.person).trim()) sheetFields.Person = String(fields.person).trim();
   return sheetFields;
 }
 
@@ -40,7 +41,7 @@ export async function PATCH(request) {
     }
     const body = await request.json();
 
-    // Batch: { updates: [{ splitId, repaid, status }] } — one Sheets request
+    // Batch: { updates: [{ splitId, repaid?, status?, person? }] } — one Sheets request
     if (Array.isArray(body.updates)) {
       if (body.updates.length === 0 || body.updates.some((u) => !u.splitId)) {
         return NextResponse.json({ error: "Missing splitId" }, { status: 400 });

@@ -16,6 +16,9 @@ export default function PeopleTab({
   onSettleAll,
   onSettleMonth,
   onSettleAmount,
+  onSettleOne,
+  settlementLog = [],
+  onOpenSettlement,
   writeEnabled = false,
   onUpdateExpense,
   photoCounts = {},
@@ -88,17 +91,6 @@ export default function PeopleTab({
   }, [onRecordPayment]);
 
   const handleSettleAmount = useCallback(async (person, amount, plan) => {
-    const settledCount = plan.updates.filter((u) => u.status === "settled").length;
-    const partial = plan.updates.find((u) => u.status === "partial");
-    let msg = `Apply ${formatCurrency(amount)} from ${person}, oldest first?
-
-Fully settles ${settledCount} transaction${settledCount === 1 ? "" : "s"}.`;
-    if (partial) {
-      const exp = expenseMap[partial.split.expenseId];
-      msg += `
-Partially pays ${exp ? exp.vendor || exp.name : "a transaction"} (${formatCurrency(partial.repaid)} of ${formatCurrency(partial.split.share)}).`;
-    }
-    if (!confirm(msg)) return;
     setLumpBusy(person);
     try {
       await onSettleAmount?.(person, amount);
@@ -108,7 +100,7 @@ Partially pays ${exp ? exp.vendor || exp.name : "a transaction"} (${formatCurren
     } finally {
       setLumpBusy(null);
     }
-  }, [onSettleAmount, expenseMap]);
+  }, [onSettleAmount]);
 
   const handleForgive = useCallback(async (split) => {
     const remaining = fromCents(toCents(split.share) - toCents(split.repaid));
@@ -194,7 +186,7 @@ Partially pays ${exp ? exp.vendor || exp.name : "a transaction"} (${formatCurren
         {/* Settle + Forgive: show when there's unpaid balance and not already forgiven */}
         {remaining > 0 && sp.status !== "forgiven" && (
           <>
-            <button className="btn-ghost mobile-tap-target" style={btn} onClick={() => onRecordPayment?.(sp.splitId, sp.share, "settled")} title="Mark fully paid">
+            <button className="btn-ghost mobile-tap-target" style={btn} onClick={() => (onSettleOne ? onSettleOne(sp.person, sp.splitId) : onRecordPayment?.(sp.splitId, sp.share, "settled"))} title="Mark fully paid">
               Settle
             </button>
             <button className="btn-ghost mobile-tap-target" style={{ ...btn, color: "var(--amber)" }} onClick={() => handleForgive(sp)} title="Forgive remaining">
@@ -281,9 +273,7 @@ Partially pays ${exp ? exp.vendor || exp.name : "a transaction"} (${formatCurren
                       style={{ fontSize: 11, padding: "4px 10px", minHeight: 28 }}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (confirm(`Mark all of ${p.person}'s splits as settled (${formatCurrency(p.balance)})?`)) {
-                          onSettleAll?.(p.person);
-                        }
+                        onSettleAll?.(p.person);
                       }}
                       title="Mark every outstanding split as fully paid"
                     >
@@ -308,6 +298,31 @@ Partially pays ${exp ? exp.vendor || exp.name : "a transaction"} (${formatCurren
               {/* Expanded detail */}
               {isExpanded && (
                 <div style={{ borderTop: "1px solid var(--border)", padding: "14px 16px" }}>
+                  {/* What they've paid you, newest first — tap to show/share/undo */}
+                  {(() => {
+                    const history = settlementLog.filter((e) => e.person === p.person);
+                    if (history.length === 0) return null;
+                    return (
+                      <div className="payment-history">
+                        <span className="modal-label">Payments</span>
+                        <ul>
+                          {history.slice(0, 5).map((e) => (
+                            <li key={e.id}>
+                              <button className={`payment-history-row${e.undone ? " undone" : ""}`} onClick={() => onOpenSettlement?.(e)}>
+                                <span>
+                                  {new Date(e.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                                  {" · "}{e.items.length} transaction{e.items.length === 1 ? "" : "s"}
+                                  {e.undone && " · undone"}
+                                </span>
+                                <strong>{formatCurrency(e.total)} ›</strong>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    );
+                  })()}
+
                   {/* Settle by amount received */}
                   {writeEnabled && p.balance > 0 && (() => {
                     const raw = lumpInputs[p.person] ?? "";
@@ -402,9 +417,7 @@ Partially pays ${exp ? exp.vendor || exp.name : "a transaction"} (${formatCurren
                                 style={{ fontSize: 10, padding: "3px 8px", minHeight: 26 }}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  if (confirm(`Mark ${p.person}'s ${formatMonthLabel(mg.month, false)} splits as settled (${formatCurrency(mg.balance)})?`)) {
-                                    onSettleMonth?.(p.person, mg.month);
-                                  }
+                                  onSettleMonth?.(p.person, mg.month);
                                 }}
                                 title="Mark this month's outstanding splits as fully paid"
                               >
