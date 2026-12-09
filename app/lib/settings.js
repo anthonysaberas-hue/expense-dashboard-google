@@ -11,6 +11,7 @@ export const SYNCED_DEFAULTS = {
   dismissed_insights: {},
   known_people: [],
   vendor_categories: {},
+  settlement_log: [],
 };
 
 const DIRTY_KEY = "settings_dirty";

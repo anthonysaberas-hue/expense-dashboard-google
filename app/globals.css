@@ -1958,3 +1958,48 @@ body {
   .settings-row-side { width: 100%; justify-content: space-between; }
   .settings-modal .search-input, .settings-modal .filter-select { font-size: 16px; min-height: 44px; }
 }
+
+/* ========== SETTLEMENT SUMMARY ========== */
+.settlement-sheet { max-width: 520px; }
+.settlement-hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; padding: 4px 0 14px; }
+.settlement-person { font-size: 13px; color: var(--text-muted); font-weight: 600; }
+.settlement-total { font-size: 34px; font-weight: 700; color: var(--green); font-variant-numeric: tabular-nums; line-height: 1.15; }
+.settlement-undone { color: var(--red); font-weight: 600; }
+.settlement-items { list-style: none; margin: 0 0 10px; padding: 0; border-top: 1px solid var(--border); }
+.settlement-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.settlement-balance { margin: 4px 0 12px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--amber-light); color: var(--amber); font-size: 13px; font-weight: 600; text-align: center; }
+.settlement-balance.done { background: var(--green-light); color: var(--green); }
+.settlement-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.settlement-actions .btn-primary { flex: 1 1 100%; min-height: 48px; font-size: 15px; }
+.settlement-actions .btn-ghost { flex: 1; min-height: 44px; }
+
+/* ========== PAYMENT HISTORY (People) ========== */
+.payment-history { margin-bottom: 12px; }
+.payment-history ul { list-style: none; margin: 4px 0 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.payment-history li + li { border-top: 1px solid var(--border); }
+.payment-history-row {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: none;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+}
+.payment-history-row:hover { background: var(--surface-hover); }
+.payment-history-row strong { color: var(--green); font-variant-numeric: tabular-nums; }
+.payment-history-row.undone { opacity: 0.55; }
+.payment-history-row.undone strong { color: var(--text-muted); text-decoration: line-through; }
+
+/* ========== PEOPLE (Settings) ========== */
+.people-dupes { margin-bottom: 14px; padding: 12px; border: 1px solid var(--amber); border-radius: var(--radius-sm); background: var(--amber-light); }
+.people-dupe { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0; }
+.people-dupe + .people-dupe { border-top: 1px solid var(--border); }
+.people-dupe .settings-row-sub { color: var(--text); font-size: 13px; }

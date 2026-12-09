@@ -7,7 +7,10 @@ import TrendsTab from "./components/TrendsTab";
 import InsightsTab from "./components/InsightsTab";
 import PeopleTab from "./components/PeopleTab";
 import { allocatePayment } from "./lib/allocatePayment";
-import { withNetAmounts, buildInstallments, toCents, localDateString } from "./lib/money";
+import { withNetAmounts, buildInstallments, toCents, localDateString, summarizeSplits } from "./lib/money";
+import { buildSettlement, addToLog, undoPlan } from "./lib/settlements";
+import { mergePlan, renameInLog, renameInKnownPeople } from "./lib/people";
+import SettlementSheet from "./components/SettlementSheet";
 import AssetsTab from "./components/AssetsTab";
 import ErrorBoundary from "./components/ErrorBoundary";
 import DateRangePicker from "./components/DateRangePicker";
@@ -58,6 +61,7 @@ export default function Dashboard() {
   const [dateRange, setDateRange] = useState({ start: null, end: null });
   const [showQuickAdd, setShowQuickAdd] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [settlementView, setSettlementView] = useState(null); // { id, justNow }
   const recurringChecked = useRef(false);
   const transactionsSearchRef = useRef(null);
 
@@ -378,31 +382,67 @@ export default function Dashboard() {
 
   const isOutstanding = (sp) => sp.status !== "forgiven" && toCents(sp.repaid) < toCents(sp.share);
 
+  const expenseById = useMemo(() => {
+    const m = {};
+    rawExpenses.forEach((e) => { if (e.id) m[e.id] = e; });
+    return m;
+  }, [rawExpenses]);
+
+  // Every "they paid me" goes through here: log it (synced via the Settings
+  // tab), show the summary, then save the splits in one request
+  const recordSettlement = useCallback(async (person, kind, updates) => {
+    const entry = buildSettlement({ person, kind, updates, splits, expenseMap: expenseById });
+    if (entry.items.length === 0) return;
+    setSetting("settlement_log", addToLog(getSetting("settlement_log"), entry));
+    setSettlementView({ id: entry.id, justNow: true });
+    await applySplitUpdates(updates);
+  }, [splits, expenseById, applySplitUpdates]);
+
   const handleSettleAllForPerson = useCallback(async (person) => {
-    await applySplitUpdates(
+    await recordSettlement(person, "all",
       splits.filter((sp) => sp.person === person && isOutstanding(sp))
         .map((sp) => ({ splitId: sp.splitId, repaid: sp.share, status: "settled" }))
     );
-  }, [splits, applySplitUpdates]);
+  }, [splits, recordSettlement]);
 
   const handleSettleMonthForPerson = useCallback(async (person, yyyymm) => {
-    const expenseById = {};
-    rawExpenses.forEach((e) => { if (e.id) expenseById[e.id] = e; });
-    await applySplitUpdates(
+    await recordSettlement(person, "month",
       splits.filter((sp) => {
         if (sp.person !== person || !isOutstanding(sp)) return false;
         const date = expenseById[sp.expenseId]?.date;
         return (date ? date.slice(0, 7) : "unknown") === yyyymm;
       }).map((sp) => ({ splitId: sp.splitId, repaid: sp.share, status: "settled" }))
     );
-  }, [splits, rawExpenses, applySplitUpdates]);
+  }, [splits, expenseById, recordSettlement]);
 
   const handleSettleAmountForPerson = useCallback(async (person, amount) => {
-    const expenseById = {};
-    rawExpenses.forEach((e) => { if (e.id) expenseById[e.id] = e; });
     const { updates } = allocatePayment(splits, expenseById, person, amount);
-    await applySplitUpdates(updates.map((u) => ({ splitId: u.split.splitId, repaid: u.repaid, status: u.status })));
-  }, [splits, rawExpenses, applySplitUpdates]);
+    await recordSettlement(person, "amount", updates.map((u) => ({ splitId: u.split.splitId, repaid: u.repaid, status: u.status })));
+  }, [splits, expenseById, recordSettlement]);
+
+  const handleSettleOne = useCallback(async (person, splitId) => {
+    const sp = splits.find((s) => s.splitId === splitId);
+    if (sp) await recordSettlement(person, "one", [{ splitId, repaid: sp.share, status: "settled" }]);
+  }, [splits, recordSettlement]);
+
+  // Revert a settlement; returns how many splits were left alone because
+  // they were changed after it
+  const handleUndoSettlement = useCallback(async (entry) => {
+    const { updates, skipped } = undoPlan(entry, splits);
+    await applySplitUpdates(updates);
+    setSetting("settlement_log", getSetting("settlement_log").map((e) => (e.id === entry.id ? { ...e, undone: true } : e)));
+    return skipped.length;
+  }, [splits, applySplitUpdates]);
+
+  // Merge one person into another: every split, the suggestions list and the
+  // settlement history move to the name you keep
+  const handleMergePeople = useCallback(async (from, to) => {
+    const updates = mergePlan(splits, from, to);
+    setSplits((prev) => prev.map((s) => (s.person === from ? { ...s, person: to } : s)));
+    setSetting("known_people", renameInKnownPeople(getSetting("known_people"), from, to));
+    setSetting("settlement_log", renameInLog(getSetting("settlement_log"), from, to));
+    if (updates.length > 0) await save("/api/splits", "PATCH", { updates });
+  }, [splits, save]);
 
   const handleSplitMonths = useCallback(async (expense, monthCount) => {
     const rows = buildInstallments(
@@ -488,6 +528,9 @@ export default function Dashboard() {
           onSettleAll={handleSettleAllForPerson}
           onSettleMonth={handleSettleMonthForPerson}
           onSettleAmount={handleSettleAmountForPerson}
+          onSettleOne={handleSettleOne}
+          settlementLog={getSetting("settlement_log")}
+          onOpenSettlement={(entry) => setSettlementView({ id: entry.id, justNow: false })}
           writeEnabled={writeEnabled}
           onUpdateExpense={handleUpdateExpense}
           photoCounts={photoCounts}
@@ -645,12 +688,28 @@ export default function Dashboard() {
         />
       )}
 
+      {settlementView && (() => {
+        const entry = getSetting("settlement_log").find((e) => e.id === settlementView.id);
+        if (!entry) return null;
+        return (
+          <SettlementSheet
+            entry={entry}
+            justNow={settlementView.justNow}
+            stillOwed={summarizeSplits(splits.filter((s) => s.person === entry.person)).balance}
+            onUndo={writeEnabled ? handleUndoSettlement : undefined}
+            onClose={() => setSettlementView(null)}
+          />
+        );
+      })()}
+
       {showSettings && (
         <SettingsModal
           vendorIndex={vendorIndex}
           categories={getAllCategories(expenses)}
           writeEnabled={writeEnabled}
           save={save}
+          splits={splits}
+          onMergePeople={handleMergePeople}
           onExpensesChanged={() => fetchExpenses({ silent: true })}
           onClose={() => setShowSettings(false)}
         />
